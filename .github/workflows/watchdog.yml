@@ -1,0 +1,37 @@
+name: Watchdog
+
+# Best effort only: GitHub's schedule is the part that is unreliable, and it turns this cron
+# off after 60 days without a commit to this repo. The clock and the queue's own wakes are the
+# main path. This restarts the queue when the clock chain broke. See README.md.
+
+on:
+  schedule:
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read  # read this repo's clock runs
+
+concurrency:
+  group: cr-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Restart a broken clock chain
+        env:
+          # A secret, not a variable: step logs print variable values, and this repo is public.
+          QUEUE_REPO: ${{ secrets.CR_QUEUE_REPO }}
+          QUEUE_WORKFLOW: ${{ vars.CR_QUEUE_WORKFLOW }}
+          QUEUE_TOKEN: ${{ secrets.CR_QUEUE_DISPATCH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/watchdog.sh
