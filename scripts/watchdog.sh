@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Restart a broken clock chain. Dispatches the CodeRabbit review queue when no clock run is
 # alive and the newest queue run expected a next wake (or failed) more than 15 minutes ago,
-# or when a queue run has stayed queued with no job for 10 minutes. Stops (red) after 3
+# or when a queue run or clock run has stayed queued with no job for 10 minutes (a stuck
+# clock run skips the 15 minutes; an idle queue still stays idle). Stops (red) after 3
 # failed queue runs in a row instead of dispatching more. Prints only times and states.
 #
 # Env: QUEUE_REPO, QUEUE_WORKFLOW, QUEUE_TOKEN (Actions read and write on the queue repo
@@ -33,6 +34,7 @@ dispatch() {
 clock_runs=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/clock.yml/runs" -f per_page=20 \
   --jq '.workflow_runs[] | select(.status != "completed") | [.id, .status, .created_at] | @tsv' 2>/dev/null) \
   || die "reading the clock runs failed"
+stuck_clock=''
 while IFS=$'\t' read -r id status created; do
   [[ -n $id ]] || continue
   if [[ $status == in_progress ]]; then echo "a clock run is in progress; nothing to do"; exit 0; fi
@@ -43,6 +45,7 @@ while IFS=$'\t' read -r id status created; do
     exit 0
   fi
   echo "a clock run has been $status with no job since $created; ignoring it"
+  stuck_clock=$created
 done <<<"$clock_runs"
 
 runs=$(q -X GET "repos/$QUEUE_REPO/actions/workflows/$QUEUE_WORKFLOW/runs" -f per_page=3 \
@@ -70,6 +73,10 @@ else
   (( failed < 3 )) || die "the last 3 queue runs failed; not dispatching again, tell Eric"
 fi
 
+# The quiet period only waits for a clock run that may still arrive. A dropped one never will.
+if [[ -n $stuck_clock ]]; then
+  dispatch "the newest queue run ended at $updated ($conclusion) and its clock run never started"
+fi
 if (( $(age "$updated") < QUIET_AFTER )); then
   echo "the newest queue run ended at $updated ($conclusion); waiting for its clock run"
   exit 0
